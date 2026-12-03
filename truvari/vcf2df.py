@@ -40,6 +40,11 @@ class SV(Enum):
     - INV = <SV.INV: 4>
     - NON = <SV.NON: 5> - Not a variant (monomorphic ref?)
     - UNK = <SV.UNK: 6> - Unknown type
+    - UPD = <SV.UPD: 8> - Uniparental disomy (generic)
+    - PAT_HET = <SV.PAT_HET: 9> - Paternal heterodisomy
+    - PAT_ISO = <SV.PAT_ISO: 10> - Paternal isodisomy
+    - MAT_HET = <SV.MAT_HET: 11> - Maternal heterodisomy
+    - MAT_ISO = <SV.MAT_ISO: 12> - Maternal isodisomy
     """
     SNP = 0
     DEL = 1
@@ -49,6 +54,11 @@ class SV(Enum):
     NON = 5  # Not a variant (monomorphic ref?)
     BND = 6
     UNK = 7  # Unknown type
+    UPD = 8
+    PAT_HET = 9
+    PAT_ISO = 10
+    MAT_HET = 11
+    MAT_ISO = 12
 
 
 SZBINS = ['SNP', '[1,5)', '[5,10)', '[10,15)', '[15,20)', '[20,30)', '[30,40)',
@@ -59,6 +69,14 @@ SZBINMAX = [1, 5, 10, 15, 20, 30, 40, 50, 100, 200,
 QUALBINS = [f"[{x},{x+10})" for x in range(0, 100, 10)] + [">=100"]
 SZBINTYPE = pd.CategoricalDtype(categories=SZBINS, ordered=True)
 SVTYTYPE = pd.CategoricalDtype(categories=[_.name for _ in SV], ordered=True)
+
+
+_SVTYPE_ALIASES = {
+    "PAT-HET": "PAT_HET",
+    "PAT-ISO": "PAT_ISO",
+    "MAT-HET": "MAT_HET",
+    "MAT-ISO": "MAT_ISO",
+}
 
 
 def get_svtype(svtype):
@@ -77,7 +95,10 @@ def get_svtype(svtype):
         <SV.INS: 2>
         >>> truvari.get_svtype("foo")
         <SV.UNK: 7>
+        >>> truvari.get_svtype("PAT-HET")
+        <SV.PAT_HET: 9>
     """
+    svtype = _SVTYPE_ALIASES.get(svtype, svtype)
     try:
         return SV.__members__[svtype]
     except KeyError:
