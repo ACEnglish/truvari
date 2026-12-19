@@ -807,8 +807,9 @@ def merge_intervals(intervals):
     for i in range(1, len(intervals)):
         next_start, next_end, next_data = intervals[i]
 
-        # Should be <=, maybe. but this replicates intervaltree
-        if next_start < current_end:
+        # Inclusive, so that zero-width intervals (e.g. --pctsize 1 makes
+        # every size interval a single point) still merge with equal ones
+        if next_start <= current_end:
             current_end = max(current_end, next_end)
             current_data.concatenate(next_data)
         else:
