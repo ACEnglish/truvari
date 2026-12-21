@@ -392,6 +392,13 @@ def bench_dir_to_df(dir_name, *args, **kwargs):
         df["state"] = key
         all_dfs.append(df)
     out = pd.concat(all_dfs)
+    # base and comp can declare a field with a different Number (e.g. 1 and .),
+    # leaving scalars and tuples in one column. Make the scalars 1-tuples
+    for col in out.columns[out.dtypes == object]:
+        is_seq = [isinstance(x, (tuple, list)) for x in out[col]]
+        if any(is_seq) and not all(is_seq):
+            out[col] = [x if s or x is None else (x,)
+                        for x, s in zip(out[col], is_seq)]
     state_type = pd.CategoricalDtype(
         categories=['tpbase', 'fn', 'tp', 'fp'], ordered=True)
     out["state"] = out["state"].astype(state_type)
