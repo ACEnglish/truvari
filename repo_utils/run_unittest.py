@@ -3,21 +3,32 @@ One off unittests
 """
 import os
 import sys
+import threading
 import tempfile
 import unittest
 
-from collections import defaultdict
+from collections import defaultdict, namedtuple
+from unittest.mock import patch
+
+import pandas as pd
 from intervaltree import IntervalTree
 import pandas as pd
 import pysam
 
-# Use the current truvari, not any installed libraries
 sys.path.insert(0, os.getcwd())
 import truvari
 from truvari import phab
 from truvari.region_vcf_iter import region_filter_stream, region_filter_fetch
 from truvari.collapse import collapse_main
 from truvari.vcf2df import bench_dir_to_df
+from repo_utils.test_stream_filtered import StreamingTests
+from truvari.region_vcf_iter import region_filter_stream, region_filter_fetch
+from truvari import refine as refine_mod
+from truvari import phab
+import truvari.collapse
+import truvari
+
+# Use the current truvari, not any installed libraries
 
 # Assume we're running in truvari root directory
 
@@ -152,8 +163,9 @@ class TestPhab(unittest.TestCase):
         with self.assertRaises(ValueError):
             phab.get_align_method("bob")
 
-        d = {'O':'A', 'ref_':'A'}
-        self.assertTrue(phab.deduplicate_haps(d)[0] == {'ref_':'A'}, "Phab dedup failed")
+        d = {'O': 'A', 'ref_': 'A'}
+        self.assertTrue(phab.deduplicate_haps(d)[0] == {
+                        'ref_': 'A'}, "Phab dedup failed")
 
         import pickle
         import multiprocessing.shared_memory as shm
@@ -163,8 +175,230 @@ class TestPhab(unittest.TestCase):
         shared_info.buf[:len(data)] = data
         mem_vcf_info = (shared_info.name, shared_info.size)
         job = phab.PhabJob("fake", mem_vcf_info)
-        self.assertTrue(phab.status_marker(1, {}, "", job) == "ERROR: 'str' object is not callable", "PhabJob")
+        self.assertTrue(phab.status_marker(1, {}, "", job) ==
+                        "ERROR: 'str' object is not callable", "PhabJob")
         phab.cleanup_shared_memory(shared_info)
+
+
+TEST_VCF_HEADER = """##fileformat=VCFv4.2
+##contig=<ID=chr20,length=1000000>
+##INFO=<ID=SVTYPE,Number=1,Type=String,Description="Type of structural variant">
+##INFO=<ID=SVLEN,Number=1,Type=Integer,Description="Length of structural variant">
+##INFO=<ID=END,Number=1,Type=Integer,Description="End position of the variant">
+##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">
+"""
+TEST_REFERENCE = "repo_utils/test_files/references/reference.fa"
+
+
+def write_indexed_vcf(records, samples):
+    """
+    Write records (lists of the VCF columns, from CHROM to the samples' GT) under TEST_VCF_HEADER
+    to a bgzipped, indexed temporary VCF and return its path
+    """
+    fn = truvari.make_temp_filename(suffix=".vcf")
+    with open(fn, 'w') as fout:
+        fout.write(TEST_VCF_HEADER)
+        fout.write("\t".join(["#CHROM", "POS", "ID", "REF", "ALT", "QUAL", "FILTER", "INFO", "FORMAT"]
+                             + samples) + "\n")
+        for record in records:
+            fout.write("\t".join(str(column) for column in record) + "\n")
+    return pysam.tabix_index(fn, preset="vcf", force=True)
+
+
+def run_collapse(input_vcf, *options):
+    """
+    Run truvari collapse on input_vcf and return (kept record IDs, collapsed record IDs)
+    """
+    kept_fn = truvari.make_temp_filename(suffix=".vcf")
+    collapsed_fn = truvari.make_temp_filename(suffix=".vcf")
+    truvari.collapse.collapse_main(
+        ["-i", input_vcf, "-o", kept_fn, "-c", collapsed_fn, *options])
+    with pysam.VariantFile(kept_fn) as kept, pysam.VariantFile(collapsed_fn) as collapsed:
+        return [r.id for r in kept], [r.id for r in collapsed]
+
+
+class TestDupToInsOverlap(unittest.TestCase):
+    """
+    --dup-to-ins sets a resolved DUP's end to start + 1, so --pctovl must use the DUP's original
+    interval; otherwise overlapping DUPs have no overlap and never collapse.
+    """
+
+    def make_vcf(self):
+        with pysam.FastaFile(TEST_REFERENCE) as fasta:
+            records = []
+            for name, start in (("dup1", 200000), ("dup2", 200100), ("dup3", 201200)):
+                records.append(["chr20", start, name, fasta.fetch("chr20", start - 1, start), "<DUP>", 60,
+                                "PASS", f"SVTYPE=DUP;SVLEN=1000;END={start + 1000}", "GT", "0/1"])
+        return write_indexed_vcf(records, ["sample"])
+
+    def test_recovl_uses_original_interval(self):
+        params = truvari.VariantParams(dup_to_ins=True)
+        with pysam.FastaFile(TEST_REFERENCE) as fasta:
+            dup1, dup2, dup3 = list(truvari.VariantFile(
+                self.make_vcf(), params=params))
+            for entry in (dup1, dup2, dup3):
+                self.assertTrue(entry.resolve(fasta),
+                                f"Couldn't resolve {entry}")
+        self.assertAlmostEqual(dup1.recovl(dup2), 0.9, places=3)
+        self.assertEqual(dup1.recovl(dup3), 0)
+
+    def test_overlapping_dups_collapsed(self):
+        kept, collapsed = run_collapse(self.make_vcf(), "-f", TEST_REFERENCE, "--dup-to-ins", "--pctovl", "0.1",
+                                       "--pctseq", "0", "--refdist", "2000")
+        self.assertEqual(collapsed, ["dup2"])
+        self.assertEqual(kept, ["dup1", "dup3"])
+
+
+FakePoolJob = namedtuple("FakePoolJob", "name")
+
+
+class TestCollapseGtAddBestMatchesFirst(unittest.TestCase):
+    """
+    With --gt all, a sample can join a cluster with only one call. Sample B has a nested 230 bp DEL
+    and a 360 bp DEL nearly identical to sample A's 352 bp DEL (the cluster's first call). truvari
+    scans smaller variants first, so by default B's 230 bp DEL joins and blocks B's 360 bp DEL;
+    with new gt-add-best-matches-first, B's 360 bp DEL joins instead.
+    """
+
+    def make_vcf(self):
+        return write_indexed_vcf([
+            ["chr20", 100000, "a_del352", "N", "<DEL>", 60, "PASS", "SVTYPE=DEL;SVLEN=-352;END=100352",
+             "GT", "0/1", "./."],
+            ["chr20", 100005, "b_del360", "N", "<DEL>", 60, "PASS", "SVTYPE=DEL;SVLEN=-360;END=100365",
+             "GT", "./.", "0/1"],
+            ["chr20", 100060, "b_del230", "N", "<DEL>", 60, "PASS", "SVTYPE=DEL;SVLEN=-230;END=100290",
+             "GT", "./.", "0/1"],
+        ], ["A", "B"])
+
+    def test_best_match_first(self):
+        kept, collapsed = run_collapse(self.make_vcf(), "--gt", "all", "--pctseq", "0", "--pctsize", "0.5",
+                                       "--pctovl", "0.1")
+        self.assertEqual(collapsed, ["b_del360"])
+        self.assertEqual(sorted(kept), ["a_del352", "b_del230"])
+
+
+FakePoolJob = namedtuple("FakePoolJob", "name")
+
+
+def _job_that_may_die(job):
+    """
+    Return the job's name, except "dies", which exits like an OOM-killed worker
+    """
+    if job.name == "dies":
+        os._exit(1)
+    return job.name + "\n"
+
+
+def _job_that_raises(job):
+    """
+    Return the job's name, except "raises", which raises like a failing aligner
+    """
+    if job.name == "raises":
+        raise ValueError("aligner failed")
+    return job.name + "\n"
+
+
+class TestMonitoredPool(unittest.TestCase):
+    def test_survives_dead_worker(self):
+        """
+        A worker dying mid-task must not stall the other jobs. Without monitoring this hangs,
+        so the test fails by timing out
+        """
+        jobs = [FakePoolJob(n) for n in ("a", "dies", "b", "c")]
+        collected = []
+        failures = []
+        finished = threading.Event()
+
+        def consume():
+            try:
+                for result in phab.monitored_pool(_job_that_may_die, jobs, 2, failures=failures):
+                    collected.append(result)
+            finally:
+                finished.set()
+
+        # A 1 s window instead of 5 keeps the test quick
+        with patch.object(phab, "MONITOR_FAIL_AFTER", 1):
+            worker = threading.Thread(target=consume, daemon=True)
+            worker.start()
+            self.assertTrue(finished.wait(120),
+                            "monitored_pool did not return after a worker died")
+        self.assertEqual(sorted(collected), ["a\n", "b\n", "c\n"],
+                         "every surviving job should still be yielded")
+        self.assertEqual(failures, ["dies"],
+                         "the lost job should be reported as failed")
+
+    def test_reports_raising_job(self):
+        """A job that raises is reported in failures, and the others still yield"""
+        jobs = [FakePoolJob(n) for n in ("a", "raises", "b")]
+        failures = []
+        got = sorted(phab.monitored_pool(_job_that_raises, jobs, 2,
+                                         failures=failures))
+        self.assertEqual(got, ["a\n", "b\n"])
+        self.assertEqual(failures, ["raises"])
+
+
+class TestRefinedStratify(unittest.TestCase):
+    """
+    A region phab could not harmonize must keep its unrefined counts
+    """
+
+    @staticmethod
+    def _regions():
+        return pd.DataFrame({
+            "chrom": ["chr1", "chr1", "chr2"],
+            "start": [100, 500, 100],
+            "end": [200, 600, 200],
+            "in_tpbase": [1, 3, 5],
+            "in_tp": [1, 3, 5],
+            "in_fn": [2, 4, 6],
+            "in_fp": [2, 4, 6],
+            "refined": [True, True, False],
+        })
+
+    @staticmethod
+    def _zero_counts(*_args, **_kwargs):
+        """phab emitted nothing for either refined region"""
+        return pd.DataFrame({"tpbase": [0, 0], "tp": [0, 0], "fn": [0, 0], "fp": [0, 0]})
+
+    def test_failed_region_keeps_unrefined_counts(self):
+        """The failed region's variants must stay in the comparison."""
+        coords = [["chr1", 100, 200], ["chr1", 500, 600]]
+        with patch("truvari.benchdir_count_entries", self._zero_counts):
+            got = refine_mod.refined_stratify(
+                "unused", coords, self._regions(), 1,
+                failed_regions=["chr1:100-200"])
+
+        failed = got.iloc[0]
+        self.assertFalse(failed["refined"],
+                         "a failed region is not a refined region")
+        for col in ("tpbase", "tp", "fn", "fp"):
+            self.assertEqual(failed[f"out_{col}"], failed[f"in_{col}"],
+                             f"failed region lost its {col}")
+
+        # The region phab did handle still takes phab's counts, zeros included.
+        self.assertTrue(got.iloc[1]["refined"])
+        self.assertEqual(got.iloc[1]["out_fn"], 0)
+
+    def test_no_failures_is_unchanged(self):
+        """Without failures the counts come from phab, as before."""
+        coords = [["chr1", 100, 200], ["chr1", 500, 600]]
+        with patch("truvari.benchdir_count_entries", self._zero_counts):
+            got = refine_mod.refined_stratify(
+                "unused", coords, self._regions(), 1)
+        self.assertEqual(list(got["refined"]), [True, True, False])
+        self.assertEqual(list(got["out_fn"]), [0, 0, 6])
+
+    def test_merged_name_demotes_every_row_it_covers(self):
+        """phab merges overlapping intervals before naming them, so one name can span rows."""
+        regions = self._regions()
+        mask = refine_mod.unrefinable_mask(regions, ["chr1:150-550"])
+        self.assertEqual(list(mask), [True, True, False])
+
+    def test_mask_is_chromosome_aware(self):
+        """A failed name only demotes rows on its own chromosome"""
+        regions = self._regions()
+        mask = refine_mod.unrefinable_mask(regions, ["chr2:100-200"])
+        self.assertEqual(list(mask), [False, False, True])
 
 
 class TestVcf2df(unittest.TestCase):
@@ -194,7 +428,8 @@ class TestVcf2df(unittest.TestCase):
             self.assertEqual([tuple(x) for x in df["SVLEN"]], [(-100,)] * 4)
             out = os.path.join(tmp, "out.pq")
             df.to_parquet(out)
-            self.assertEqual([list(x) for x in pd.read_parquet(out)["SVLEN"]], [[-100]] * 4)
+            self.assertEqual(
+                [list(x) for x in pd.read_parquet(out)["SVLEN"]], [[-100]] * 4)
 
 
 class TestCollapse(unittest.TestCase):
@@ -232,8 +467,10 @@ class TestCollapse(unittest.TestCase):
 class FakeVCFI():
     def __init__(self):
         pass
+
     def get_haplotypes(self, _):
         return "A"
+
 
 if __name__ == "__main__":
     unittest.main()
