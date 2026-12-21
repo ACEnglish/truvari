@@ -180,6 +180,7 @@ TEST_VCF_HEADER = """##fileformat=VCFv4.2
 ##INFO=<ID=END,Number=1,Type=Integer,Description="End position of the variant">
 ##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">
 """
+TEST_REFERENCE = "repo_utils/test_files/references/reference.fa"
 
 
 def write_indexed_vcf(records, samples):
@@ -208,6 +209,36 @@ def run_collapse(input_vcf, *options):
         return [r.id for r in kept], [r.id for r in collapsed]
 
 
+class TestDupToInsOverlap(unittest.TestCase):
+    """
+    --dup-to-ins sets a resolved DUP's end to start + 1, so --pctovl must use the DUP's original
+    interval; otherwise overlapping DUPs have no overlap and never collapse.
+    """
+
+    def make_vcf(self):
+        with pysam.FastaFile(TEST_REFERENCE) as fasta:
+            records = []
+            for name, start in (("dup1", 200000), ("dup2", 200100), ("dup3", 201200)):
+                records.append(["chr20", start, name, fasta.fetch("chr20", start - 1, start), "<DUP>", 60,
+                                "PASS", f"SVTYPE=DUP;SVLEN=1000;END={start + 1000}", "GT", "0/1"])
+        return write_indexed_vcf(records, ["sample"])
+
+    def test_recovl_uses_original_interval(self):
+        params = truvari.VariantParams(dup_to_ins=True)
+        with pysam.FastaFile(TEST_REFERENCE) as fasta:
+            dup1, dup2, dup3 = list(truvari.VariantFile(self.make_vcf(), params=params))
+            for entry in (dup1, dup2, dup3):
+                self.assertTrue(entry.resolve(fasta), f"Couldn't resolve {entry}")
+                self.assertEqual(entry.end, entry.start + 1)
+        self.assertAlmostEqual(dup1.recovl(dup2), 0.9, places=3)
+        self.assertEqual(dup1.recovl(dup3), 0)
+
+    def test_overlapping_dups_collapsed(self):
+        kept, collapsed = run_collapse(self.make_vcf(), "-f", TEST_REFERENCE, "--dup-to-ins", "--pctovl", "0.1",
+                                       "--pctseq", "0", "--refdist", "2000")
+        self.assertEqual(collapsed, ["dup2"])
+        self.assertEqual(kept, ["dup1", "dup3"])
+FakePoolJob = namedtuple("FakePoolJob", "name")
 class TestCollapseGtAddBestMatchesFirst(unittest.TestCase):
     """
     With --gt all, a sample can join a cluster with only one call. Sample B has a nested 230 bp DEL
