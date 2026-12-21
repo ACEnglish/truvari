@@ -85,23 +85,26 @@ class CollapsedCalls():
         self.genotype_mask |= o_mask
         return False
 
+
 class DoublePrio():
     """
     Keeps two sortings of a list and allows them to link to each other so that
     the first sorting can keep what's next to compare and
     the second sorting can help reduce the search space of what we compare against
     """
-    __SEC_SIZE = 0 # Index of secondary size element
-    __SEC_ENTRY = 1 # Index of the call
-    __SEC_PRIM = 2 # Index of secondary primary index element
+    __SEC_SIZE = 0  # Index of secondary size element
+    __SEC_ENTRY = 1  # Index of the call
+    __SEC_PRIM = 2  # Index of secondary primary index element
 
     def __init__(self, elements):
         self.primary = elements
-        self.secondary = sorted([(s.var_size(), s, idx) for idx, s in enumerate(self.primary)], key=lambda x: x[0])
+        self.secondary = sorted([(s.var_size(), s, idx) for idx, s in enumerate(
+            self.primary)], key=lambda x: x[0])
 
         # Holds secondary index for each primary element
         # Allows primary to jump to the appropriate place in secondary
-        self.linked = [_[1] for _ in sorted([(idx[2], s_idx) for s_idx, idx in enumerate(self.secondary)])]
+        self.linked = [_[1] for _ in sorted(
+            [(idx[2], s_idx) for s_idx, idx in enumerate(self.secondary)])]
 
         self.mask = [True] * len(self.primary)
         self._next_idx = 0
@@ -182,7 +185,7 @@ def collapse_chunk(chunk, params):
     prio = DoublePrio(sorted(chunk_dict['base'], key=params.sorter))
     call_id = -1
     ret = []
-    #logging.critical([(_.pos, _.var_type(), _.var_size()) for _ in chunk_dict['base']])
+    # logging.critical([(_.pos, _.var_type(), _.var_size()) for _ in chunk_dict['base']])
 
     while any(prio.mask):
         call_id += 1
@@ -198,7 +201,8 @@ def collapse_chunk(chunk, params):
         if params.chain:
             i = 0
             while any(prio.mask) and i < len(m_collap.matches):
-                matches_idx.extend(prio.get_matches(matches_idx[i], m_collap, params))
+                matches_idx.extend(prio.get_matches(
+                    matches_idx[i], m_collap, params))
                 i += 1
 
         # If hap, only allow the best match
@@ -232,7 +236,6 @@ def collapse_chunk(chunk, params):
 
     ret.sort(key=cmp_to_key(lambda x, y: x.entry.pos - y.entry.pos))
     return ret
-
 
 
 def collapse_into_entry(entry, others, hap_mode=False):
@@ -510,7 +513,6 @@ def parse_args(args):
                         help="Store median start/end/size of collapsed entries in kept's INFO")
     parser.add_argument("-F", "--fast-cluster", action="store_true",
                         help="Perform pre-clustering faster, but potentially lose matches (%(default)s)")
-                        help="Write excluded records immediately to reduce collection memory; output order may change")
     parser.add_argument("--debug", action="store_true", default=False,
                         help="Verbose logging")
 
@@ -555,7 +557,8 @@ def parse_args(args):
     args = parser.parse_args(args)
     if args.dynthresh is not None:
         args.dynthresh = list(map(int, args.dynthresh.split(',')))
-        tmp = truvari.VariantParams(dynthresh=args.dynthresh).calc_dyn_thresh(args.sizemin)
+        tmp = truvari.VariantParams(
+            dynthresh=args.dynthresh).calc_dyn_thresh(args.sizemin)
         args.pctseq = tmp
         args.pctsize = tmp
     return args
@@ -911,13 +914,15 @@ def collapse_main(args):
     base_i = base.fetch_regions(regions)
 
     outputs = CollapseOutput(args, params)
-    filtered_callback = lambda entry: outputs.write(CollapsedCalls(entry, None))
     chunks = truvari.chunker(params, ('base', base_i),
-                            filtered_callback=filtered_callback)
-    smaller_chunks = tree_size_chunker(params, chunks)
-    even_smaller_chunks = tree_dist_chunker(params, smaller_chunks, args.fast_cluster)
+                             filtered_callback=lambda entry:
+                                outputs.write(CollapsedCalls(entry, None))
+                            )
+    smaller_chunks=tree_size_chunker(params, chunks)
+    even_smaller_chunks=tree_dist_chunker(
+        params, smaller_chunks, args.fast_cluster)
 
-    m_collap = partial(collapse_chunk, params=params)
+    m_collap=partial(collapse_chunk, params=params)
     for call in itertools.chain.from_iterable(map(m_collap, even_smaller_chunks)):
         outputs.write(call, args.median_info)
 
