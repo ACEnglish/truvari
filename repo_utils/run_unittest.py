@@ -239,7 +239,31 @@ class TestDupToInsOverlap(unittest.TestCase):
         self.assertEqual(collapsed, ["dup2"])
         self.assertEqual(kept, ["dup1", "dup3"])
 FakePoolJob = namedtuple("FakePoolJob", "name")
+class TestCollapseGtAddBestMatchesFirst(unittest.TestCase):
+    """
+    With --gt all, a sample can join a cluster with only one call. Sample B has a nested 230 bp DEL
+    and a 360 bp DEL nearly identical to sample A's 352 bp DEL (the cluster's first call). truvari
+    scans smaller variants first, so by default B's 230 bp DEL joins and blocks B's 360 bp DEL;
+    with new gt-add-best-matches-first, B's 360 bp DEL joins instead.
+    """
 
+    def make_vcf(self):
+        return write_indexed_vcf([
+            ["chr20", 100000, "a_del352", "N", "<DEL>", 60, "PASS", "SVTYPE=DEL;SVLEN=-352;END=100352",
+             "GT", "0/1", "./."],
+            ["chr20", 100005, "b_del360", "N", "<DEL>", 60, "PASS", "SVTYPE=DEL;SVLEN=-360;END=100365",
+             "GT", "./.", "0/1"],
+            ["chr20", 100060, "b_del230", "N", "<DEL>", 60, "PASS", "SVTYPE=DEL;SVLEN=-230;END=100290",
+             "GT", "./.", "0/1"],
+        ], ["A", "B"])
+
+    def test_best_match_first(self):
+        kept, collapsed = run_collapse(self.make_vcf(), "--gt", "all", "--pctseq", "0", "--pctsize", "0.5",
+                                       "--pctovl", "0.1")
+        self.assertEqual(collapsed, ["b_del360"])
+        self.assertEqual(sorted(kept), ["a_del352", "b_del230"])
+
+FakePoolJob = namedtuple("FakePoolJob", "name")
 
 def _job_that_may_die(job):
     """

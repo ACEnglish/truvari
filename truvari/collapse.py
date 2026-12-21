@@ -124,13 +124,20 @@ class DoublePrio():
 
     def get_matches(self, p_idx, dest_collapse, params):
         """
-        Given the index in primary, and a destination for the collapsed calls, and the matching parameters
-        find all of the matches' primary index to be returned
-        and also update the dest_collapse
+        Given the index in primary, and a destination for the collapsed calls, and the matching
+        parameters find all of the matches' primary index to be returned and also update the 
+        dest_collapse
+
+        With --gt != 'off', matches are gathered first and then added best first (MatchResult order),
+        each skipped if it conflicts with the genotypes already in the collapse. Adding them in scan
+        order lets a sample's first matching call take its place even when another of its calls 
+        matches better.
         """
         ret = []
         s_idx = self.linked[p_idx]
         base = self.primary[p_idx]
+        add_best_first = params.gt != 'off'
+        deferred = []  # (MatchResult, primary index) when add_best_first
 
         def check_and_add_match(check):
             """
@@ -147,6 +154,9 @@ class DoublePrio():
             mat.matid = dest_collapse.match_id
             if params.hap and not hap_resolve(base, candidate):
                 mat.state = False
+            if mat.state and add_best_first:
+                deferred.append((mat, self.secondary[check][self.__SEC_PRIM]))
+                return True
             if mat.state and dest_collapse.gt_conflict(candidate, params.gt):
                 mat.state = False
             if mat.state:
@@ -173,6 +183,12 @@ class DoublePrio():
             if not check_and_add_match(check):
                 break
             check += 1
+
+        for mat, matched_to in sorted(deferred, key=lambda match_and_index: match_and_index[0], reverse=True):
+            if not dest_collapse.gt_conflict(mat.comp, params.gt):
+                ret.append(matched_to)
+                self.mask[matched_to] = False
+                dest_collapse.matches.append(mat)
 
         return ret
 
