@@ -231,6 +231,8 @@ class VariantRecord:
         :rtype: tuple (int, int)
         """
         start = self.start
+        if self.params.dup_to_ins and self.var_type() == truvari.SV.DUP:
+            end = self.stop
         end = self.end
         if ins_inflate and self.var_type() == truvari.SV.INS:
             size = self.var_size()
@@ -636,9 +638,8 @@ class VariantRecord:
             >>> a.recovl(b)
             0
         """
-        # With --dup-to-ins, `resolve` sets a DUP's end to start + 1, so use its original interval (start to END)
-        astart, aend = (self.start, self.stop) if self.params.dup_to_ins and self.var_type() == truvari.SV.DUP else self.boundaries(ins_inflate)
-        bstart, bend = (other.start, other.stop) if other.params.dup_to_ins and other.var_type() == truvari.SV.DUP else other.boundaries(ins_inflate)
+        astart, aend = self.boundaries(ins_inflate)
+        bstart, bend = other.boundaries(ins_inflate)
         return truvari.reciprocal_overlap(astart, aend, bstart, bend)
 
     def resolve(self, ref):
@@ -688,7 +689,7 @@ class VariantRecord:
         elif svtype == truvari.SV.DUP and self.params.dup_to_ins:
             self._resolved_ref = seq[0]
             self._resolved_alt = seq
-            self.end = self.start + 1
+            # self.end = self.start + 1
         else:
             return False
 
@@ -878,10 +879,8 @@ class VariantRecord:
             r_len = len(self.get_ref())
             a_len = len(self.get_alt())
             if r_len == a_len:
-                if r_len == 1:
-                    size = 0  # SNPs are special
-                else:
-                    size = r_len
+                # SNPs are special
+                size = 0 if r_len == 1 else r_len
             else:
                 size = abs(r_len - a_len)
         self._varsize = size

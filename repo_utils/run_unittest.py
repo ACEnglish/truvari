@@ -15,15 +15,16 @@ from intervaltree import IntervalTree
 import pandas as pd
 import pysam
 
-# Use the current truvari, not any installed libraries
 sys.path.insert(0, os.getcwd())
-import truvari
-import truvari.collapse
-from truvari import phab
-from truvari import refine as refine_mod
-from truvari.region_vcf_iter import region_filter_stream, region_filter_fetch
-from repo_utils.test_stream_filtered import StreamingTests
 from truvari.vcf2df import bench_dir_to_df
+from repo_utils.test_stream_filtered import StreamingTests
+from truvari.region_vcf_iter import region_filter_stream, region_filter_fetch
+from truvari import refine as refine_mod
+from truvari import phab
+import truvari.collapse
+import truvari
+
+# Use the current truvari, not any installed libraries
 
 # Assume we're running in truvari root directory
 
@@ -158,8 +159,9 @@ class TestPhab(unittest.TestCase):
         with self.assertRaises(ValueError):
             phab.get_align_method("bob")
 
-        d = {'O':'A', 'ref_':'A'}
-        self.assertTrue(phab.deduplicate_haps(d)[0] == {'ref_':'A'}, "Phab dedup failed")
+        d = {'O': 'A', 'ref_': 'A'}
+        self.assertTrue(phab.deduplicate_haps(d)[0] == {
+                        'ref_': 'A'}, "Phab dedup failed")
 
         import pickle
         import multiprocessing.shared_memory as shm
@@ -169,7 +171,8 @@ class TestPhab(unittest.TestCase):
         shared_info.buf[:len(data)] = data
         mem_vcf_info = (shared_info.name, shared_info.size)
         job = phab.PhabJob("fake", mem_vcf_info)
-        self.assertTrue(phab.status_marker(1, {}, "", job) == "ERROR: 'str' object is not callable", "PhabJob")
+        self.assertTrue(phab.status_marker(1, {}, "", job) ==
+                        "ERROR: 'str' object is not callable", "PhabJob")
         phab.cleanup_shared_memory(shared_info)
 
 
@@ -204,7 +207,8 @@ def run_collapse(input_vcf, *options):
     """
     kept_fn = truvari.make_temp_filename(suffix=".vcf")
     collapsed_fn = truvari.make_temp_filename(suffix=".vcf")
-    truvari.collapse.collapse_main(["-i", input_vcf, "-o", kept_fn, "-c", collapsed_fn, *options])
+    truvari.collapse.collapse_main(
+        ["-i", input_vcf, "-o", kept_fn, "-c", collapsed_fn, *options])
     with pysam.VariantFile(kept_fn) as kept, pysam.VariantFile(collapsed_fn) as collapsed:
         return [r.id for r in kept], [r.id for r in collapsed]
 
@@ -226,10 +230,11 @@ class TestDupToInsOverlap(unittest.TestCase):
     def test_recovl_uses_original_interval(self):
         params = truvari.VariantParams(dup_to_ins=True)
         with pysam.FastaFile(TEST_REFERENCE) as fasta:
-            dup1, dup2, dup3 = list(truvari.VariantFile(self.make_vcf(), params=params))
+            dup1, dup2, dup3 = list(truvari.VariantFile(
+                self.make_vcf(), params=params))
             for entry in (dup1, dup2, dup3):
-                self.assertTrue(entry.resolve(fasta), f"Couldn't resolve {entry}")
-                self.assertEqual(entry.end, entry.start + 1)
+                self.assertTrue(entry.resolve(fasta),
+                                f"Couldn't resolve {entry}")
         self.assertAlmostEqual(dup1.recovl(dup2), 0.9, places=3)
         self.assertEqual(dup1.recovl(dup3), 0)
 
@@ -238,7 +243,11 @@ class TestDupToInsOverlap(unittest.TestCase):
                                        "--pctseq", "0", "--refdist", "2000")
         self.assertEqual(collapsed, ["dup2"])
         self.assertEqual(kept, ["dup1", "dup3"])
+
+
 FakePoolJob = namedtuple("FakePoolJob", "name")
+
+
 class TestCollapseGtAddBestMatchesFirst(unittest.TestCase):
     """
     With --gt all, a sample can join a cluster with only one call. Sample B has a nested 230 bp DEL
@@ -263,7 +272,9 @@ class TestCollapseGtAddBestMatchesFirst(unittest.TestCase):
         self.assertEqual(collapsed, ["b_del360"])
         self.assertEqual(sorted(kept), ["a_del352", "b_del230"])
 
+
 FakePoolJob = namedtuple("FakePoolJob", "name")
+
 
 def _job_that_may_die(job):
     """
@@ -384,6 +395,8 @@ class TestRefinedStratify(unittest.TestCase):
         regions = self._regions()
         mask = refine_mod.unrefinable_mask(regions, ["chr2:100-200"])
         self.assertEqual(list(mask), [False, False, True])
+
+
 class TestVcf2df(unittest.TestCase):
     """
     vcf2df on bench directories
@@ -411,14 +424,17 @@ class TestVcf2df(unittest.TestCase):
             self.assertEqual([tuple(x) for x in df["SVLEN"]], [(-100,)] * 4)
             out = os.path.join(tmp, "out.pq")
             df.to_parquet(out)
-            self.assertEqual([list(x) for x in pd.read_parquet(out)["SVLEN"]], [[-100]] * 4)
+            self.assertEqual(
+                [list(x) for x in pd.read_parquet(out)["SVLEN"]], [[-100]] * 4)
 
 
 class FakeVCFI():
     def __init__(self):
         pass
+
     def get_haplotypes(self, _):
         return "A"
+
 
 if __name__ == "__main__":
     unittest.main()
