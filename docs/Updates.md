@@ -1,3 +1,11 @@
+# Truvari 5.6.0
+*December 21, 2026*
+
+* Multiple bug-fix contributions from the community. (#313, #316, #318, #319, #320, #322, #324)
+* `--dup-to-ins` comparison now preserves original end position instead of an arbitrary start + 1 end.
+* Symbolic deletions can now be run through `phab / refine` since they can be resolved into the haplotype
+
+
 # Truvari 5.5.0
 *September 19, 2026*
 
