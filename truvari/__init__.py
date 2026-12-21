@@ -67,7 +67,7 @@ Data:
 """
 # pylint: disable=undefined-all-variable
 
-__version__ = '5.6.0'
+__version__ = '5.6.1-dev'
 
 __all__ = [
     # Classes

@@ -9,7 +9,7 @@ authors = [
 ]
 description = "Structural variant comparison tool for VCFs"
 readme = "README.md"
-license = { text = "MIT" }
+license = "MIT"
 dynamic = ["version"]
 requires-python = ">=3.12"
 dependencies = [
