@@ -5,6 +5,7 @@ from .test_stream_filtered import StreamingTests
 from .test_monitored_pool import TestMonitoredPool
 from .test_filtering_logic import TestFilteringLogic
 from .test_refined_stratify import TestRefinedStratify
+from .test_touching_regions import TestTouchingRegions
 from .test_dup_to_ins_overlap import TestDupToInsOverlap
 from .test_collapse_sub_chunking import TestCollapseSubChunking
 from .test_collapse_bnd_size_sub_chunking import TestCollapseBndSizeSubChunking
