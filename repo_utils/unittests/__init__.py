@@ -1,5 +1,6 @@
 from .test_phab import TestPhab
 from .test_vcf2df import TestVcf2df
+from .test_numneigh import TestNumNeigh
 from .test_boundaries import TestBoundaries
 from .test_stream_filtered import StreamingTests
 from .test_monitored_pool import TestMonitoredPool

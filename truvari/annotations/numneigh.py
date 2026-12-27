@@ -58,6 +58,7 @@ class NeighAnno():
         self.passonly = passonly
         self.neigh_id = 0
         self.stack = []
+        self.in_range = []
 
     def edit_header(self):
         """
@@ -94,37 +95,31 @@ class NeighAnno():
         Pop/output entries in stack
         """
         while self.stack and not self.overlaps(cur_range, self.stack[0]):
-            # We know the first thing in the stack has all its downstream neighbors
-            # currently in the stack and it's been updated with itps' upstream neighbors,
-            # So output that one
+            # Entries are sorted, so the first thing in the stack can't have any more
+            # downstream neighbors. So output that one
             to_output = self.stack.pop(0)
-
-            to_output[3] += len(self.stack)
             # the entry and it's count
             self.output(to_output[2], to_output[3])
             # If this event is not extending the stack, we're at the next 'locus'
             if not self.stack:
                 self.neigh_id += 1
-            # Let the downstream vars know about their now flushed neighbor
-            for i in self.stack:
-                i[3] += 1
+        # A long entry can hold shorter ones in the stack that cur_range (and so everything
+        # after it) doesn't reach
+        self.in_range = [i for i in self.in_range if self.overlaps(cur_range, i)]
+        for i in self.in_range:
+            i[3] += 1
+        cur_range[3] = len(self.in_range)
+        self.in_range.append(cur_range)
         self.stack.append(cur_range)
 
     def chrom_end_flush(self):
         """
         Pop/output all entries in a stack
         """
-        # final stack flush
-        for pos, i in enumerate(self.stack):
-            for j in self.stack[pos + 1:]:
-                if self.overlaps(i, j):
-                    i[3] += 1
-                if self.overlaps(j, i):
-                    j[3] += 1
-
         for i in self.stack:
             self.output(i[2], i[3])
         self.stack = []
+        self.in_range = []
 
     def run(self):
         """
