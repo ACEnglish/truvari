@@ -255,8 +255,8 @@ def region_filter_stream(vcf, tree, inside=True, with_region=False):
         cur_start, cur_end = cur_entry.boundaries()
 
         while True:
-            # if start is after this interval, we need the next interval
-            if cur_start > cur_intv.end:
+            # if start is after this interval (the tree's end is one past the region's), we need the next interval
+            if cur_start >= cur_intv.end - 1:
                 try:
                     cur_intv = cur_tree.popleft()
                 except IndexError:
@@ -275,10 +275,14 @@ def region_filter_stream(vcf, tree, inside=True, with_region=False):
                     break
             else:
                 end_within = cur_entry.var_type() != truvari.SV.INS
-                is_within = truvari.coords_within(
-                    cur_start, cur_end, cur_intv.begin, cur_intv.end - 1, end_within)
+                # a replacement's anchor base can be in this interval when the next one touches it
+                for intv in (cur_intv, cur_tree[0]) if cur_tree else (cur_intv,):
+                    is_within = truvari.coords_within(
+                        cur_start, cur_end, intv.begin, intv.end - 1, end_within)
+                    if is_within:
+                        break
                 if is_within == inside:
-                    yield ret_type(cur_entry, chrom, cur_intv)
+                    yield ret_type(cur_entry, chrom, intv)
                 try:
                     cur_entry = next(cur_iter)
                     cur_start, cur_end = cur_entry.boundaries()

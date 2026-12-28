@@ -1,5 +1,7 @@
 """
 Count variants which start and end within each bed region
+
+Each variant is meant to be counted once, so the regions should not overlap. They may touch.
 """
 import os
 import logging
@@ -42,7 +44,8 @@ def count_entries(vcf, chroms, regions, within):
     """
     Count the number of variants per bed region a VCF
     regions is a list of lists with sub-lists having 0:3 of chrom, start, end
-    Returns a list of the counts in the same order as the regions
+    Returns a list of the counts in the same order as the regions. Variants outside of the
+    regions belong to none of them, so if not within, the list only has their total
     """
     if isinstance(vcf, str):
         vcf = truvari.VariantFile(vcf)
@@ -54,7 +57,9 @@ def count_entries(vcf, chroms, regions, within):
         start, end = coords
         tree[chrom].addi(start, end + 1)
         counts_idx[(chrom, start, end)] = idx
-    for _, location in vcf.fetch_regions(tree, inside=within, with_region=True):
+    if not within:
+        return [sum(1 for _ in vcf.fetch_regions(tree, inside=False))]
+    for _, location in vcf.fetch_regions(tree, with_region=True):
         key = (location[0], location[1].begin, location[1].end - 1)
         counts[counts_idx[key]] += 1
     return counts
@@ -64,7 +69,7 @@ def benchdir_count_entries(benchdir, regions, within=True, threads=4):
     """
     Count the number of variants per bed region in Truvari bench directory by state
 
-    Returns a pandas dataframe of the counts
+    Returns a pandas dataframe of the counts with a row per region, or only their total if not within
     """
     names = ['tpbase', 'tp', 'fn', 'fp']
     vcfs = [os.path.join(benchdir, 'tp-base.vcf.gz'),
