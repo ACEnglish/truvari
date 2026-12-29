@@ -458,13 +458,13 @@ def sort_maxqual(b1, b2):
 
 def sort_common(b1, b2):
     """
-    Order entries from highest to highest AC
+    Order entries from highest to lowest AC of the ALT allele
     """
-    mac1 = b1.allele_freq_annos()["AC"]
-    mac2 = b2.allele_freq_annos()["AC"]
-    if mac1 > mac2:
+    ac1 = b1.allele_freq_annos()["AC"][1]
+    ac2 = b2.allele_freq_annos()["AC"][1]
+    if ac1 < ac2:
         return 1
-    if mac1 < mac2:
+    if ac1 > ac2:
         return -1
     return sort_first(b1, b2)
 
