@@ -344,9 +344,9 @@ def fmt_none(value):
 
 def gt_aware_consolidate(entry, others):
     """
-    All formats are consolidated (first one taken)
-    And two hets consolidated become hom
-    Phase is lost
+    Consolidate the genotypes and FORMAT fields of every sample. If the kept entry isn't present in a sample,
+    the genotype and FORMAT fields come from the first of the others which is.
+    Remaining blanks are filled with the first available value.
     """
     if not others:
         return entry, 0
@@ -357,48 +357,32 @@ def gt_aware_consolidate(entry, others):
     all_fmts = sorted(list(all_fmts))
     n_consolidated = 0
     for sample in entry.samples:
-        new_fmts = {"GT": 0}
-        # Need to consolidate non-none GT if it isn't present here
-        if None in entry.samples[sample]['GT']:
-            o_gt = None
-            i_phased = False
-            i = 0
-            while o_gt is None and i < len(others):
-                m_fmt = others[i].comp.samples[sample]
-                if None not in m_fmt['GT']:
-                    i_phased = m_fmt.phased
-                    o_gt = m_fmt['GT']
-                i += 1
-            if o_gt:
-                entry.samples[sample]['GT'] = o_gt
-                entry.samples[sample].phased = i_phased
-        new_fmts['GT'] += get_ac(entry.samples[sample]['GT'])
-        # consolidate format fields
+        kept = entry.samples[sample]
+        calls = [_.comp.samples[sample] for _ in others]
+        present = [_ for _ in calls if get_ac(_['GT']) != 0]
+        n_consolidated += len(present)
+
+        # Order in which FORMAT fields are consolidated
+        fmt_order = [kept] + calls
+        new_gt = None
+        is_present = get_ac(kept['GT']) != 0
+        if present and not is_present:
+            new_gt = present[0]
+            fmt_order.insert(0, new_gt)
+        elif None in kept['GT']:
+            # A partially missing genotype that's present can't be replaced by a reference homozygous
+            new_gt = next((_ for _ in (present if is_present else calls) if None not in _['GT']), None)
+
+        new_fmts = {}
         for k in all_fmts:
-            new_fmts[k] = None if k not in entry.samples[sample].keys(
-            ) else fmt_none(entry.samples[sample][k])
-        for o in others:
-            o = o.comp
-            n_c = get_ac(o.samples[sample]['GT'])
-            n_consolidated += 1 if n_c != 0 else 0
-            new_fmts['GT'] += n_c
-            for k in all_fmts:
-                rpl_val = None if k not in o.samples[sample] else fmt_none(
-                    o.samples[sample][k])
-                # Replace blanks in this sample's new formats
-                if rpl_val and new_fmts[k] is None:
-                    new_fmts[k] = rpl_val
-        if new_fmts['GT'] == 0:
-            new_fmts['GT'] = (0, 0)
-        elif new_fmts['GT'] == 1:
-            new_fmts['GT'] = (0, 1)
-        else:
-            new_fmts['GT'] = (1, 1)
-        for key in all_fmts:
-            val = new_fmts[key]
-            if val is None:
-                val = get_none(entry, key)
-            entry.samples[sample][key] = val
+            values = (fmt_none(_[k]) for _ in fmt_order if k in _)
+            new_fmts[k] = next((_ for _ in values if _ is not None), None)
+
+        if new_gt is not None:
+            kept['GT'] = new_gt['GT']
+            kept.phased = new_gt.phased
+        for key, val in new_fmts.items():
+            kept[key] = get_none(entry, key) if val is None else val
     return entry, n_consolidated
 
 
