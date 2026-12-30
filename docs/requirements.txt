@@ -11,7 +11,7 @@ numpy==2.5.3
 pandas==3.0.6
 psutil==7.2.2
 pyabpoa==1.5.7.1
-pyarrow==25.0.1
+pyarrow==26.0.1
 Pygments==2.21.0
 pysam==0.24.1
 pytabix==0.1
